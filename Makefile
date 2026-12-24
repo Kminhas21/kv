@@ -98,6 +98,11 @@ gke-up: gke-check
 	$(MAKE) wait KUBECTL=kubectl; \
 	echo "gke-up took $$(( $$(date +%s) - start ))s"
 
+# The kv PVC's persistent disk is created by GKE, not Terraform: delete the namespace first
+# so the disk is released. Cleanup is best-effort (cluster may be gone); destroy is not.
+GKE_CTX := gke_$(PROJECT_ID)_$(REGION)_vmaas
+
 gke-down: gke-check
+	gcloud container clusters get-credentials vmaas --region $(REGION) --project $(PROJECT_ID) && kubectl --context $(GKE_CTX) delete namespace vmaas --ignore-not-found --wait --timeout=300s || echo "skipping namespace cleanup (cluster unreachable or already gone)"
 	$(TF_INIT)
 	terraform -chdir=$(TF_DIR) destroy -input=false -auto-approve $(TF_VARS)
