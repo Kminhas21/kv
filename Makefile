@@ -103,6 +103,10 @@ gke-up: gke-check
 GKE_CTX := gke_$(PROJECT_ID)_$(REGION)_vmaas
 
 gke-down: gke-check
-	gcloud container clusters get-credentials vmaas --region $(REGION) --project $(PROJECT_ID) && kubectl --context $(GKE_CTX) delete namespace vmaas --ignore-not-found --wait --timeout=300s || echo "skipping namespace cleanup (cluster unreachable or already gone)"
+	gcloud container clusters get-credentials vmaas --region $(REGION) --project $(PROJECT_ID) && \
+	pvs=$$(kubectl --context $(GKE_CTX) get pv -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="vmaas")]}pv/{.metadata.name} {end}') && \
+	kubectl --context $(GKE_CTX) delete namespace vmaas --ignore-not-found --wait --timeout=300s && \
+	{ test -z "$$pvs" || kubectl --context $(GKE_CTX) wait --for=delete $$pvs --timeout=300s; } || \
+	echo "namespace cleanup skipped or failed; check for leftover disks with: gcloud compute disks list --project $(PROJECT_ID)"
 	$(TF_INIT)
 	terraform -chdir=$(TF_DIR) destroy -input=false -auto-approve $(TF_VARS)
