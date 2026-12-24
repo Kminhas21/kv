@@ -4,6 +4,8 @@
 
 **Blocked by:** 12
 
+**Note:** builds on ticket 35 (a failed operation must be terminal first), so "op FAILED" below only means something once 35 is done.
+
 **Status:** ready-for-human
 
 - [ ] Outage → observed UNKNOWN, last_error set, no destructive action

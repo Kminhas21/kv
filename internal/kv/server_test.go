@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -237,5 +238,70 @@ func TestServer_PutGetDeleteList(t *testing.T) {
 	}
 	if resp = do("DELETE", "/keys/a", ""); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("second DELETE status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestServerRejectsUnstorableKeys(t *testing.T) {
+	store := NewStore()
+	srv := httptest.NewServer(NewHandler(store))
+	t.Cleanup(srv.Close)
+	// A redirect must be seen, not followed, or it would mask the status.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	for _, path := range []string{"/keys/", "/keys/a//b", "/keys/a/../b", "/keys/./a", "/keys/a/.", "/keys/a/"} {
+		for _, method := range []string{"PUT", "GET", "DELETE"} {
+			req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader("v"))
+			resp, err := noFollow.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("%s %s = %d, want 400", method, path, resp.StatusCode)
+			}
+		}
+	}
+	if items := store.List(""); len(items) != 0 {
+		t.Errorf("store touched: %+v", items)
+	}
+}
+
+func TestPutBodyLimit(t *testing.T) {
+	walPath := filepath.Join(t.TempDir(), "kv.wal")
+	s, err := Open(walPath, FsyncOff, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	srv := httptest.NewServer(NewHandler(s))
+	defer srv.Close()
+	put := func(n int) int {
+		req, _ := http.NewRequest("PUT", srv.URL+"/keys/k", strings.NewReader(strings.Repeat("x", n)))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := put(1 << 20); got != http.StatusCreated {
+		t.Fatalf("PUT of exactly 1 MiB = %d, want 201", got)
+	}
+	before, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := put(1<<20 + 1); got != http.StatusRequestEntityTooLarge {
+		t.Fatalf("PUT of 1 MiB + 1 = %d, want 413", got)
+	}
+	after, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != before.Size() {
+		t.Errorf("WAL grew from %d to %d bytes on a rejected PUT", before.Size(), after.Size())
+	}
+	if v, _, ok := s.Get("k"); !ok || len(v) != 1<<20 {
+		t.Errorf("key changed after rejected PUT: ok=%v len=%d", ok, len(v))
 	}
 }

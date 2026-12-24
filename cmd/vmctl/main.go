@@ -39,6 +39,10 @@ func main() {
 	repo := vm.NewRepo(kvc)
 
 	if err := vm.SeedHosts(ctx, repo, vm.DefaultHosts()); err != nil {
+		if ctx.Err() != nil {
+			slog.Info("vmctl stopped before host seeding finished")
+			return
+		}
 		slog.Error("seed hosts", "err", err)
 		os.Exit(1)
 	}

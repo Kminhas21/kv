@@ -12,10 +12,13 @@ Learning project: prep for a VM-as-a-Service internship (Go, Kubernetes, VM life
 ## Commands
 
 - `go test ./...` runs unit tests and the in-process system harness
+- `make test` runs `go vet ./...` then `go test ./...`
 - `go run ./cmd/kv`, `go run ./cmd/mockhv`, `go run ./cmd/vmctl` run the services locally
 - `go run ./cmd/vmcli ...` is the manual-testing CLI
 - `make up` creates the kind cluster, builds and loads the image, deploys, waits for Ready
 - `make redeploy` after code changes; `make status`, `make logs`, `make forward` (port-forwards for vmcli); `make kind-down`
+- `make demo` runs the guided end-to-end walkthrough on kind (`DEMO_AUTO=1` to skip pauses); `make bench` runs the kv benchmarks
+- `make gke-up` / `make gke-down` deploy to and tear down GKE (costs money; need `PROJECT_ID=` and `TF_STATE_BUCKET=`, see `infra/README.md`)
 - In Git Bash, set `MSYS_NO_PATHCONV=1` before docker/kubectl commands that take /unix/paths (the Makefile does this)
 
 ## Agent skills

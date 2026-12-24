@@ -13,7 +13,7 @@
 - [x] A failed write or Sync returns an error to every writer in the batch and poisons the store: all later writes fail
 - [x] `Close()` drains the queue and fsyncs before closing the file
 - [x] Tests: concurrent writers all get durable acks; batches really group more than one record under load; an injected Sync failure poisons the store; replay after reopen sees every acknowledged write
-- [ ] `go test -race` clean: pending in CI (GitHub Actions on Linux runs `go test -race ./...`); not runnable on this Windows machine without cgo
+- [x] `go test -race` clean: CI (GitHub Actions on Linux) runs `go test -race ./...` and is green
 - [x] `testing.B` benchmark of Put in all three modes with `b.RunParallel`; ns/op recorded in the Comments section
 
 **Concepts:** group commit, a reply channel (`chan error`) per request, a single-writer goroutine, `bufio.Writer` + `File.Sync`, why the lock must not cover I/O, durability vs latency.
@@ -36,4 +36,4 @@ For a baseline I ran the same benchmark against the pre-change store.go (always 
 
 Notes:
 - `off` keeps today's path: the record is encoded to the file under the lock and then applied, with no flusher and no Sync. "Lock released before disk I/O" applies to `batch` and `always`.
-- `-race` was not run because this machine has no cgo. Races were checked by reasoning: `queue` and `walErr` sit behind `qmu`, and the lock order is always `s.mu` then `qmu`. In batch/always mode the encoder and buffer are used only by the flusher, and Close waits on `flushed` before it touches the file.
+- Races were first checked by reasoning (CI later ran `-race` green): `queue` and `walErr` sit behind `qmu`, and the lock order is always `s.mu` then `qmu`. In batch/always mode the encoder and buffer are used only by the flusher, and Close waits on `flushed` before it touches the file.

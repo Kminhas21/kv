@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Kminhas21/kv/internal/kv"
+	"github.com/Kminhas21/kv/internal/kvclient"
 )
 
 // DefaultHosts is the simulated datacenter: two big hosts and a small one.
@@ -44,21 +45,35 @@ func pickHost(hosts []Host, vmID string, s Spec) (Host, bool) {
 	return Host{}, false
 }
 
+// Backoff bounds for SeedHosts; vars so tests can shrink them.
+var (
+	seedBackoffBase = 200 * time.Millisecond
+	seedBackoffMax  = 5 * time.Second
+)
+
 // SeedHosts creates any missing hosts. Create-only writes make it safe to
-// run on every startup and from several replicas at once. It retries until
-// kv answers, because in Kubernetes vmctl may start before kv is ready.
+// run on every startup and from several replicas at once. It retries with
+// capped exponential backoff until kv answers, because in Kubernetes vmctl
+// may start before kv is ready. A 4xx from kv will not fix itself, so it
+// returns immediately.
 func SeedHosts(ctx context.Context, repo *Repo, hosts []Host) error {
+	delay := seedBackoffBase
 	for {
 		err := seedOnce(ctx, repo, hosts)
 		if err == nil {
 			return nil
 		}
-		slog.Warn("seeding hosts failed, retrying", "err", err)
+		var se *kvclient.StatusError
+		if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 {
+			return err
+		}
+		slog.Warn("seeding hosts failed, retrying", "err", err, "retry_in", delay)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(delay):
 		}
+		delay = min(delay*2, seedBackoffMax)
 	}
 }
 

@@ -131,6 +131,9 @@ func TestCreate_BadRequests(t *testing.T) {
 		wantInError     []string
 	}{
 		{"missing key", "", web1, 400, []string{"Idempotency-Key"}},
+		{"dot-dot key", "..", web1, 400, []string{"Idempotency-Key"}},
+		{"empty segment key", "a//b", web1, 400, []string{"Idempotency-Key"}},
+		{"trailing slash key", "x/", web1, 400, []string{"Idempotency-Key"}},
 		{"broken JSON", "k1", `{"name":`, 400, []string{"invalid JSON"}},
 		{"unknown field", "k2", `{"name":"a","cpu":1,"memory_mb":512,"host_id":"host-9"}`, 400, []string{"host_id"}},
 		{"all fields invalid", "k3", `{"name":"Web_1","cpu":0,"memory_mb":5}`, 422,

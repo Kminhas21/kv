@@ -26,7 +26,11 @@ type Client struct {
 func New(baseURL string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: 5 * time.Second},
+		http: &http.Client{
+			Timeout: 5 * time.Second,
+			// A followed 301/302/303 rewrites PUT/DELETE into GET, turning a write into a read.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 
@@ -54,6 +58,9 @@ func unexpected(resp *http.Response) error {
 
 // Get returns the value and version stored at key, or kv.ErrNotFound.
 func (c *Client) Get(ctx context.Context, key string) (value string, ver uint64, err error) {
+	if err := checkKey(key); err != nil {
+		return "", 0, err
+	}
 	resp, err := c.do(ctx, http.MethodGet, keyPath(key), nil, nil)
 	if err != nil {
 		return "", 0, err
@@ -85,6 +92,9 @@ func (c *Client) Put(ctx context.Context, key, value string, ifMatch *uint64) (u
 // PutTTL is Put with a TTL: the key expires ttl after the server applies
 // the write, and every write resets it. ttl <= 0 makes the key permanent.
 func (c *Client) PutTTL(ctx context.Context, key, value string, ifMatch *uint64, ttl time.Duration) (uint64, error) {
+	if err := checkKey(key); err != nil {
+		return 0, err
+	}
 	path := keyPath(key)
 	if ttl > 0 {
 		path += "?ttl=" + url.QueryEscape(ttl.String())
@@ -108,6 +118,9 @@ func (c *Client) PutTTL(ctx context.Context, key, value string, ifMatch *uint64,
 
 // Delete removes key. Returns kv.ErrNotFound or kv.ErrConflict.
 func (c *Client) Delete(ctx context.Context, key string, ifMatch *uint64) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
 	resp, err := c.do(ctx, http.MethodDelete, keyPath(key), nil, ifMatch)
 	if err != nil {
 		return err
@@ -157,7 +170,18 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, if
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		defer closeBody(resp)
+		return nil, unexpected(resp)
+	}
 	return resp, nil
+}
+
+func checkKey(key string) error {
+	if !kv.ValidKey(key) {
+		return fmt.Errorf("invalid key %q: segments must be non-empty and not . or ..", key)
+	}
+	return nil
 }
 
 // keyPath escapes each segment of key separately, so "/" stays a path

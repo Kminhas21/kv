@@ -25,6 +25,11 @@ func NewAPI(svc *Service) http.Handler {
 			return
 		}
 
+		if !kv.ValidKey(idemPrefix + key) {
+			writeError(w, http.StatusBadRequest, "Idempotency-Key must not be empty or contain empty, . or .. path segments")
+			return
+		}
+
 		var spec Spec
 		dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 		dec.DisallowUnknownFields()

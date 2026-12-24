@@ -48,14 +48,42 @@ If you finish early, pull from Week 1 in order.
 | 18 | Provider outage + max attempts → FAILED | you | 12 |
 | 19 | Drift self-heal | you | 18 |
 | 20 | Graceful shutdown | you | 11 |
-| 21 | Retry backoff + optional WAL fsync | you | 04, 18 |
+| 21 | Retry backoff (WAL fsync moved to 22) | you | 18 |
+
+## Resume-gaps and audit tickets (22-40)
+
+Plan for 22-30: `.scratch/vmaas-sim/resume-gaps-plan.md`. 31-40 come from the audit.
+
+| # | Ticket | Who | Status |
+|---|---|---|---|
+| 22 | Group-commit WAL (`WAL_FSYNC`) | agent | done |
+| 23 | TTL expiry | agent | done |
+| 24 | Snapshots + segment compaction | agent | done |
+| 25 | vmctl leader lease (ADR-0002) | agent | done |
+| 26 | Benchmarks + kvbench | agent | done |
+| 27 | Probes + timed self-heal | agent | done |
+| 28 | Metrics, Prometheus, Grafana | agent | done |
+| 29 | Terraform + GKE | agent | done |
+| 30 | CI | agent | done |
+| 31 | kvclient: no redirects, key validation | agent | done |
+| 32 | Request size limit + server timeouts | agent | done |
+| 33 | `gke-down` leaves no disks | agent | done |
+| 34 | Binary values survive restart | you | open |
+| 35 | A failed operation is terminal | you | open |
+| 36 | Reconciler stops on lease loss | you | open |
+| 37 | vmctl waits for kv | agent | done |
+| 38 | Closed/poisoned store answers 503 | you | open |
+| 39 | Versions never reused after a crash | you | open |
+| 40 | README + doc drift | agent | done |
+
+(Ticket 20, graceful shutdown, is also done.)
 
 ## Week 2: production-shaped stretch (pick by interview value)
 
 | # | Step | Why it's worth it |
 |---|---|---|
-| W1 | 2 vmctl replicas + leader election via K8s Lease (client-go `leaderelection`) | Real K8s API usage. Explains why fencing matters. |
-| W2 | Prometheus `/metrics` (reconcile attempts, op duration, provider errors) + Grafana in kind | "Observability" in the JD |
+| W1 | **Done (ticket 25):** 3 vmctl replicas + leader election through a kv lease key (ADR-0002; client-go `leaderelection` was considered and rejected) | Explains why fencing matters. |
+| W2 | **Done (ticket 28):** Prometheus `/metrics` (reconcile ticks, tick duration, leader) + Grafana in kind | "Observability" in the JD |
 | W3 | Minimal Next.js page: VM list + create form + live status | JD's React/Next.js full-stack line |
 | W4 | Replace polling with a watch (kv `GET /watch?prefix=` long-poll/SSE) | How real controllers avoid polling |
 | W5 | Read-through: run KubeVirt on a Linux VM/WSL2 cluster, create one real VM | Seeing a real VM as a K8s object |
