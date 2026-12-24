@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,5 +166,62 @@ func TestClient_ContextDeadlineCancelsSlowCall(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("call took %v; the deadline should have cut it off at ~50ms", elapsed)
+	}
+}
+
+var unstorableKeys = []string{"", "a//b", "a/../b", "./a", "a/.", "a/"}
+
+func TestClient_RejectsUnstorableKeysWithoutRequest(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	c, ctx := New(srv.URL), context.Background()
+
+	for _, key := range unstorableKeys {
+		_, _, errGet := c.Get(ctx, key)
+		_, errPut := c.Put(ctx, key, "v", nil)
+		errDel := c.Delete(ctx, key, nil)
+		for _, err := range []error{errGet, errPut, errDel} {
+			if err == nil || errors.Is(err, kv.ErrNotFound) || errors.Is(err, kv.ErrConflict) {
+				t.Errorf("key %q: err = %v, want a plain invalid-key error", key, err)
+			}
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("%d requests sent, want 0", n)
+	}
+}
+
+func TestClient_RedirectIsAnErrorNotFollowed(t *testing.T) {
+	var puts, gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			gets.Add(1)
+			w.Header().Set("ETag", "7")
+			return
+		}
+		puts.Add(1)
+		http.Redirect(w, r, "/target", http.StatusMovedPermanently)
+	}))
+	defer srv.Close()
+
+	_, err := New(srv.URL).Put(context.Background(), "k", "v", nil)
+	var se *StatusError
+	if !errors.As(err, &se) || se.Code != http.StatusMovedPermanently {
+		t.Fatalf("Put err = %v, want StatusError 301", err)
+	}
+	if gets.Load() != 0 {
+		t.Error("client followed the redirect")
+	}
+}
+
+func TestClient_DotDotPutDoesNotReportSuccessWhenTargetExists(t *testing.T) {
+	c, ctx := newClient(t), context.Background()
+	c.Put(ctx, "b", "orig", nil)
+	if _, err := c.Put(ctx, "a/../b", "new", nil); err == nil {
+		t.Fatal("Put(a/../b) succeeded, want error")
+	}
+	if v, _, _ := c.Get(ctx, "b"); v != "orig" {
+		t.Errorf("b = %q, want orig", v)
 	}
 }

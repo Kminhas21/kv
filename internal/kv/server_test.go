@@ -239,3 +239,28 @@ func TestServer_PutGetDeleteList(t *testing.T) {
 		t.Fatalf("second DELETE status = %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestServerRejectsUnstorableKeys(t *testing.T) {
+	store := NewStore()
+	srv := httptest.NewServer(NewHandler(store))
+	t.Cleanup(srv.Close)
+	// A redirect must be seen, not followed, or it would mask the status.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	for _, path := range []string{"/keys/", "/keys/a//b", "/keys/a/../b", "/keys/./a", "/keys/a/.", "/keys/a/"} {
+		for _, method := range []string{"PUT", "GET", "DELETE"} {
+			req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader("v"))
+			resp, err := noFollow.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("%s %s = %d, want 400", method, path, resp.StatusCode)
+			}
+		}
+	}
+	if items := store.List(""); len(items) != 0 {
+		t.Errorf("store touched: %+v", items)
+	}
+}
