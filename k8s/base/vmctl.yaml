@@ -49,6 +49,12 @@ spec:
           ports:
             - name: http
               containerPort: 8090
+          # vmctl listens only after seeding hosts, which waits for kv. Liveness
+          # stays off until this succeeds: 2s x 45 = 90s, longer than kv's 60s.
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 45
           livenessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 2
