@@ -294,7 +294,10 @@ func TestPutBodyLimit(t *testing.T) {
 	if got := put(1<<20 + 1); got != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT of 1 MiB + 1 = %d, want 413", got)
 	}
-	after, _ := os.Stat(walPath)
+	after, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if after.Size() != before.Size() {
 		t.Errorf("WAL grew from %d to %d bytes on a rejected PUT", before.Size(), after.Size())
 	}
