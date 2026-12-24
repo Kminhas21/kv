@@ -1,6 +1,6 @@
 # SPEC — KV Store + VM Control Plane Simulator
 
-Status: ready-for-agent · Master spec · Supersedes `SPEC.v1.md` (kept for reference; its Kubernetes explanations are still useful reading) · Phase 2 checklist reference: `KV_VM_Control_Plane_Handoff.md`
+Status: living document, kept in step with the code (planned items are marked with their ticket) · Master spec · Supersedes `SPEC.v1.md` (kept for reference; its Kubernetes explanations are still useful reading) · Phase 2 checklist reference: `KV_VM_Control_Plane_Handoff.md`
 
 ---
 
@@ -112,21 +112,23 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
 
 ### KV semantics
 - **Versions**: one global revision counter; each write gets `rev+1`, and that becomes the key's version (same idea as etcd's `mod_revision`). On replay the counter resumes at the highest revision seen.
-- **WAL**: JSON lines (op, key, value, version), appended before the write is applied and acknowledged. No fsync and no compaction today (documented as a production gap). A torn or corrupt final line is skipped on replay.
+- **WAL**: JSON lines (op, key, value, version), appended before the write is applied and acknowledged. fsync is controlled by `WAL_FSYNC`: `batch` (default, group commit: a PUT is acknowledged after its batch is fsynced), `always` or `off` (see `docs/adr/0001-apply-before-fsync.md`). Snapshots plus WAL segment compaction run every `SNAPSHOT_EVERY` records. A torn or corrupt final line is skipped on replay.
 - **HTTP contract**:
-  - `PUT /keys/{key}`: body is the raw value. Optional `If-Match: <version>`, where `0` means create-only. Returns 201 for created, 200 for updated, 409 on version mismatch. New version in the `ETag` header.
+  - `PUT /keys/{key}`: body is the raw value, at most 1 MiB (413 above that). Optional `?ttl=<duration>` expires the key. Optional `If-Match: <version>`, where `0` means create-only. Returns 201 for created, 200 for updated, 409 on version mismatch. New version in the `ETag` header.
   - `GET /keys/{key}`: 200 with value and `ETag`, or 404.
   - `DELETE /keys/{key}`: optional `If-Match`. Returns 204, 404 or 409.
   - `GET /keys?prefix=p`: a JSON array of `{key, value, version}`, sorted by key.
-  - `GET /healthz`, `GET /readyz`.
-- **Key namespace**: `vms/{id}`, `ops/{id}`, `hosts/{id}`, `idem/{key}`.
+  - Keys with `.`/`..`/empty segments, a trailing slash, or the empty key are rejected with 400; the Go client validates the same rule (`kv.ValidKey`) before sending and never follows redirects.
+  - `GET /healthz`, `GET /readyz`, `GET /metrics` (Prometheus). With `FAULTS=1`, `POST /debug/crash` and `POST /debug/hang` exist for the demo.
+- **Key namespace**: `vms/{id}`, `ops/{id}`, `hosts/{id}`, `idem/{key}`, `leases/vmctl` (leader lease).
 
 ### vmctl API contract
 - `POST /vms`: requires the `Idempotency-Key` header. Body `{name, cpu, memory_mb}`. Returns 202 `{vm_id, operation_id}`. The same key with the same body returns the same IDs. The same key with a different body returns 422. Validation failures return 422.
 - `GET /vms`, `GET /vms/{id}`: the VM record (fields under "Data model").
-- `POST /vms/{id}/start`, `POST /vms/{id}/stop`, `DELETE /vms/{id}`, `POST /vms/{id}/migrate` (optional body `{target_host_id}`): each returns 202 `{operation_id}`. Returns 409 if another operation is in flight, 404 if the VM is unknown.
+- **Planned (tickets 15-17), not built yet:** `POST /vms/{id}/start` and `POST /vms/{id}/stop` (ticket 15), `DELETE /vms/{id}` (ticket 16), `POST /vms/{id}/migrate` with optional body `{target_host_id}` (ticket 17). Each will return 202 `{operation_id}`, 409 if another operation is in flight, 404 if the VM is unknown.
 - `GET /operations/{id}`.
 - `GET /hosts`: totals, reserved amounts and the list of reservations.
+- `GET /healthz`, `GET /readyz`, `GET /metrics` (Prometheus: reconcile ticks, leader status).
 - Errors are JSON `{error: "..."}`.
 
 ### Data model (stored as JSON in kv)
@@ -146,32 +148,38 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
    5. **Power on** if desired is ON and observed is OFF.
    6. **Observe**: GetVM refreshes observed_power and last_observed_at. On an outage, set observed `UNKNOWN` and keep desired state.
    7. **Converged**: when desired matches observed, the op is `SUCCEEDED` and the phase is `Running`.
-- **Stop/Start/Delete/Migrate** follow the same "persist intent → step → poll → observe" pattern.
+- **Stop/Start/Delete/Migrate** (planned, tickets 15-17) follow the same "persist intent → step → poll → observe" pattern.
   - **Delete**: power off → delete → release reservation → phase `Deleted` (the record is kept for audit).
   - **Migrate**: reserve on the target host → relocate task → release the source reservation → update host_id.
-- **Retry policy**: a step that fails increments `attempts`. After 5 attempts the op is marked `FAILED`. The interval comes from config (default 2s locally). Today there's no backoff, just a fixed interval (backoff is documented as a gap).
-- **Concurrency**: single vmctl replica. The reconciler processes VMs sequentially inside one goroutine. Every write is a CAS on the version it read; a 409 means "re-read next tick," never "overwrite."
+- **Retry policy**: a step that fails increments `attempts`. The interval comes from config (default 2s). Planned: after 5 attempts the op is marked `FAILED` (ticket 18), with exponential backoff and jitter between attempts (ticket 21). Today there is neither: a failing step retries every tick. Host seeding at startup already uses capped exponential backoff and fails fast on a 4xx from kv.
+- **Concurrency**: vmctl runs 3 replicas, all serving the API. A kv-backed leader lease (`leases/vmctl`, ADR-0002) decides which replica reconciles; the others stand by. The reconciler processes VMs sequentially inside one goroutine. Every write is a CAS on the version it read; a 409 means "re-read next tick," never "overwrite."
 - **Testability**: the reconciler exposes Tick() for a single synchronous pass. The production loop is a ticker plus `context.Context` cancellation that calls Tick.
 
 ### mockhv contract
 - `POST /tasks/create-vm {external_id, name, cpu, memory_mb, host_id}` → 202 `{task_id}`. It **does not** de-duplicate.
-- `GET /tasks/{id}` → `{state: queued|running|success|error, vm_id, error}`.
+- `GET /tasks/{id}` → `{id, kind, vm_id, state: running|success|error, error}`.
 - `GET /vms[?external_id=]`, `GET /vms/{id}`.
 - `POST /vms/{id}/power-on|power-off`, `POST /vms/{id}/relocate {host_id}`, `DELETE /vms/{id}`: each returns a task.
 - `DELETE /vms/{id}?out_of_band=true`: deletes instantly with no task (for drift).
-- `PUT /faults {create_delay_ms, timeout_after_success_count, fail_rate, outage}`, `GET /faults`.
+- `PUT /faults {create_delay_ms, timeout_after_success_count, fail_rate, outage}` (only the fields sent change), `GET /faults`.
 - **Timeout-after-success**: the provider records the VM and task, then sleeps longer than vmctl's client timeout before responding.
-- Tasks finish after a configurable delay (default 2s), so `vmcli vm watch` shows real progress.
+- Tasks finish after a configurable delay (`TASK_DELAY`, default 2s), so `vmcli vm watch` shows real progress.
 
 ### Config and ports
 - kv `:8080`, mockhv `:8081`, vmctl `:8090`.
-- Env vars: `KV_ADDR`, `HV_ADDR`, `WAL_PATH`, `RECONCILE_INTERVAL`, `HV_TIMEOUT`, `LOG_LEVEL`.
+- Env vars (each is read by the code; `k8s/base/configmap.yaml` sets them in the cluster):
+  - all services: `ADDR` (listen address)
+  - kv: `WAL_PATH`, `WAL_FSYNC` (`off|batch|always`, default `batch`), `SNAPSHOT_EVERY` (records, `0` disables), `TTL_SWEEP_INTERVAL`, `FAULTS=1` (enables `/debug/*`)
+  - vmctl: `KV_ADDR`, `HV_ADDR`, `HV_TIMEOUT`, `RECONCILE_INTERVAL`, `LEASE_TTL`, `LEASE_RENEW`, `POD_NAME` (replica identity, from the Downward API)
+  - mockhv: `TASK_DELAY`, `HANG_FOR`
+  - vmcli: `KV_ADDR`, `HV_ADDR`, `VMCTL_ADDR`
+  - There is no `LOG_LEVEL`: logging is always `slog`.
 
 ### Kubernetes
 - Cluster: kind with 1 control-plane node and 2 worker nodes. One multi-stage Dockerfile builds all binaries into one image; each Deployment/StatefulSet picks its command.
 - Namespace `vmaas`. A ConfigMap holds the env vars.
 - kv: a StatefulSet (1 replica), a volumeClaimTemplate mounted at the WAL path, and a headless Service + ClusterIP Service.
-- mockhv and vmctl: a Deployment each (1 replica) plus a ClusterIP Service. Services find each other through cluster DNS.
+- mockhv: a Deployment (1 replica) plus a ClusterIP Service. vmctl: a Deployment with 3 replicas behind a ClusterIP Service, with a startupProbe (90s) so liveness cannot kill it while it waits for kv. Services find each other through cluster DNS.
 - All pods get requests/limits and liveness/readiness probes.
 - Access from the laptop uses `kubectl port-forward`.
 
@@ -199,11 +207,11 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
 
 - Real hypervisors (vSphere/govmomi, libvirt/KVM). They're impossible on this Windows machine, and the hypervisor client interface is where they'd go.
 - KV replication or consensus (Raft). Explained conceptually; the kv is single-node.
-- Multiple vmctl replicas, leader election, leases, fencing tokens (a stretch goal in PLAN.md).
-- gRPC API, frontend dashboard, Prometheus metrics, TTL on keys.
+- Fencing tokens: vmctl replicas do elect a leader (kv-backed lease), but a stale leader is guarded only by CAS on VM records.
+- gRPC API, frontend dashboard.
 - Auth/RBAC, quotas, multi-tenancy, IP allocation, DNS/FQDN generation, storage attachment, guest health checks, VM images/templates, consoles.
 - Real live migration (memory pre-copy, shared storage, network cutover). Migrate only moves the host assignment through a provider task.
-- WAL fsync, compaction and snapshots. Retry backoff and jitter.
+- Retry backoff and jitter in the reconciler (planned, ticket 21).
 
 ## Further Notes
 
@@ -211,10 +219,10 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
 
 | Our piece | What production does instead | Why it matters |
 |---|---|---|
-| kv (single node, WAL, no fsync) | etcd: a Raft-replicated cluster of 3–5 members, fsync on every commit, snapshots + compaction, watch streams | Losing the control plane's store loses the fleet's desired state. Raft keeps it available through node loss. |
+| kv (single node, WAL with group-commit fsync, snapshots + compaction, TTL) | etcd: a Raft-replicated cluster of 3–5 members, fsync on every commit, snapshots + compaction, watch streams | Losing the control plane's store loses the fleet's desired state. Raft keeps it available through node loss. |
 | CAS with `If-Match` | etcd transactions / K8s `resourceVersion` / Postgres row versions or `SELECT … FOR UPDATE` | The same optimistic-concurrency idea everywhere |
 | Reconciler polling every 2s | Controllers use *watches* (an event stream) plus periodic resync, with work queues, rate-limited retries and exponential backoff | Lower latency, less load on the store |
-| One vmctl replica | Several replicas with leader election (K8s Lease objects) or sharded work ownership with leases + fencing tokens | Without fencing, a paused "old leader" can still act after a new one takes over |
+| 3 vmctl replicas, one reconciling via a kv lease | Leader election (K8s Lease objects) or sharded work ownership with leases + fencing tokens | Without fencing, a paused "old leader" can still act after a new one takes over |
 | mockhv | vCenter (async `Task` objects, `PropertyCollector` for change feeds), or libvirt on KVM hosts; KubeVirt runs VMs *as K8s objects* | The async task + "look up before retry" pattern is exactly how vSphere automation is written |
 | External ID | vSphere `instanceUuid` or a custom attribute/tag; libvirt domain UUID | The de-duplication key must live *on the hypervisor object itself* |
 | First-fit over 3 hosts | vSphere DRS, OpenStack Nova filters + weighers, K8s scheduler filter/score plugins; considers affinity, NUMA, overcommit ratios, failure domains | Placement is a policy engine, not just "does it fit" |
@@ -226,6 +234,7 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
 A Kubernetes Deployment works like our VM create path. You write desired state to the apiserver (stored in etcd), the scheduler picks a node (our first-fit), and the kubelet on that node makes it real and reports status (our mockhv + observation). Controllers reconcile until desired equals observed. Building vmctl means building a tiny Kubernetes-for-VMs, which is exactly what KubeVirt and VMaaS platforms are.
 
 ### Related documents
+- `README.md`: overview and quick start. `docs/adr/`: decisions. `docs/benchmarks.md`: measured numbers.
 - `PLAN.md`: the step-by-step build order, today vs later, and the "full product" roadmap.
 - `.scratch/vmaas-sim/issues/`: one ticket per step.
 - `SPEC.v1.md`: the earlier, deeper spec (gRPC/K8s detail).
