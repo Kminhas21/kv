@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `gke-down` deletes the namespace against the GKE context (never kind), with `--wait` and a timeout, before destroy
-- [ ] An unreachable or already-deleted cluster does not stop `terraform destroy` from running
-- [ ] `make -n gke-down PROJECT_ID=x TF_STATE_BUCKET=y` shows the ordering
-- [ ] infra/README.md notes why the namespace is deleted first
+- [x] `gke-down` deletes the namespace against the GKE context (never kind), with `--wait` and a timeout, before destroy
+- [x] An unreachable or already-deleted cluster does not stop `terraform destroy` from running
+- [x] `make -n gke-down PROJECT_ID=x TF_STATE_BUCKET=y` shows the ordering
+- [x] infra/README.md notes why the namespace is deleted first
 
 **Concepts:** resources created by controllers (PVC → PD) live outside Terraform state; teardown ordering.
 
