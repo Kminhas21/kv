@@ -123,7 +123,7 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
 - **Key namespace**: `vms/{id}`, `ops/{id}`, `hosts/{id}`, `idem/{key}`, `leases/vmctl` (leader lease).
 
 ### vmctl API contract
-- `POST /vms`: requires the `Idempotency-Key` header. Body `{name, cpu, memory_mb}`. Returns 202 `{vm_id, operation_id}`. The same key with the same body returns the same IDs. The same key with a different body returns 422. Validation failures return 422.
+- `POST /vms`: requires the `Idempotency-Key` header. Body `{name, cpu, memory_mb}`. Returns 202 `{vm_id, operation_id}`. The same key with the same body returns the same IDs. The key must also be a valid kv key suffix (no empty, `.` or `..` segments, e.g. `a//b` or `x/`), else 400. The same key with a different body returns 422. Validation failures return 422.
 - `GET /vms`, `GET /vms/{id}`: the VM record (fields under "Data model").
 - **Planned (tickets 15-17), not built yet:** `POST /vms/{id}/start` and `POST /vms/{id}/stop` (ticket 15), `DELETE /vms/{id}` (ticket 16), `POST /vms/{id}/migrate` with optional body `{target_host_id}` (ticket 17). Each will return 202 `{operation_id}`, 409 if another operation is in flight, 404 if the VM is unknown.
 - `GET /operations/{id}`.
@@ -151,7 +151,7 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
 - **Stop/Start/Delete/Migrate** (planned, tickets 15-17) follow the same "persist intent → step → poll → observe" pattern.
   - **Delete**: power off → delete → release reservation → phase `Deleted` (the record is kept for audit).
   - **Migrate**: reserve on the target host → relocate task → release the source reservation → update host_id.
-- **Retry policy**: a step that fails increments `attempts`. The interval comes from config (default 2s). Planned: after 5 attempts the op is marked `FAILED` (ticket 18), with exponential backoff and jitter between attempts (ticket 21). Today there is neither: a failing step retries every tick. Host seeding at startup already uses capped exponential backoff and fails fast on a 4xx from kv.
+- **Retry policy**: a step that fails increments `attempts`. The interval comes from config (default 2s). Planned: after 5 attempts the op is marked `FAILED` (ticket 18), with exponential backoff and jitter between attempts (ticket 21). Today there is neither: a failing step retries every tick. Host seeding at startup already uses capped exponential backoff and fails fast on a 4xx from kv. SIGTERM during seeding exits 0.
 - **Concurrency**: vmctl runs 3 replicas, all serving the API. A kv-backed leader lease (`leases/vmctl`, ADR-0002) decides which replica reconciles; the others stand by. The reconciler processes VMs sequentially inside one goroutine. Every write is a CAS on the version it read; a 409 means "re-read next tick," never "overwrite."
 - **Testability**: the reconciler exposes Tick() for a single synchronous pass. The production loop is a ticker plus `context.Context` cancellation that calls Tick.
 
@@ -167,6 +167,7 @@ A command-line tool (`vmcli`) lets me drive and inspect everything by hand: crea
 
 ### Config and ports
 - kv `:8080`, mockhv `:8081`, vmctl `:8090`.
+- All services set `ReadHeaderTimeout` 5s and `IdleTimeout` 1m. There is no `ReadTimeout` or `WriteTimeout`: kv writes wait on fsync and the fault hooks hang on purpose.
 - Env vars (each is read by the code; `k8s/base/configmap.yaml` sets them in the cluster):
   - all services: `ADDR` (listen address)
   - kv: `WAL_PATH`, `WAL_FSYNC` (`off|batch|always`, default `batch`), `SNAPSHOT_EVERY` (records, `0` disables), `TTL_SWEEP_INTERVAL`, `FAULTS=1` (enables `/debug/*`)
