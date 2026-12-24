@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -107,9 +108,33 @@ func NewHandler(s *Store) http.Handler {
 	mux.Handle("GET /metrics", s.metrics.handler())
 
 	if os.Getenv("FAULTS") == "1" {
-		return s.metrics.instrument(withFaults(mux))
+		return s.metrics.instrument(rejectBadKeys(withFaults(mux)))
 	}
-	return s.metrics.instrument(mux)
+	return s.metrics.instrument(rejectBadKeys(mux))
+}
+
+// ValidKey reports whether key can be stored and addressed over HTTP: no
+// empty, "." or ".." segments, which ServeMux would clean away (and redirect)
+// before a handler ever saw them.
+func ValidKey(key string) bool {
+	for _, seg := range strings.Split(key, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// rejectBadKeys runs ahead of the mux so a bad key gets a 400 instead of the
+// mux's 301 clean-path redirect.
+func rejectBadKeys(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if key, ok := strings.CutPrefix(r.URL.Path, "/keys/"); ok && !ValidKey(key) {
+			http.Error(w, fmt.Sprintf("invalid key %q: segments must be non-empty and not . or ..", key), http.StatusBadRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // withFaults adds the fault-injection routes used by the self-heal demo.
