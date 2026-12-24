@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// maxBodyBytes caps PUT bodies; etcd does the same with --max-request-bytes.
+const maxBodyBytes = 1 << 20
+
 func NewHandler(s *Store) http.Handler {
 	mux := http.NewServeMux()
 
@@ -27,7 +30,12 @@ func NewHandler(s *Store) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		body, err := io.ReadAll(r.Body)
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		if err != nil {
 			http.Error(w, "read body: "+err.Error(), http.StatusBadRequest)
 			return

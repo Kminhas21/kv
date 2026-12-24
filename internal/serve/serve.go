@@ -15,11 +15,17 @@ import (
 // ShutdownTimeout fits inside the pods' 15s terminationGracePeriodSeconds.
 const ShutdownTimeout = 10 * time.Second
 
+// Header and idle timeouts stop slowloris clients; no Read/WriteTimeout because kv fsyncs and mockhv /hang are deliberately slow.
+var (
+	readHeaderTimeout = 5 * time.Second
+	idleTimeout       = time.Minute
+)
+
 // Run serves h on addr until ctx is cancelled, then stops accepting
 // connections and waits up to ShutdownTimeout for in-flight requests.
 // It returns nil after a clean shutdown.
 func Run(ctx context.Context, name, addr string, h http.Handler) error {
-	srv := &http.Server{Addr: addr, Handler: h}
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 
