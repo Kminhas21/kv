@@ -44,6 +44,11 @@ make gke-down PROJECT_ID=YOUR_PROJECT_ID TF_STATE_BUCKET=YOUR_STATE_BUCKET
 `gke-up` runs terraform apply, builds and pushes the image, fetches
 credentials, applies the overlay, waits for rollout and prints elapsed seconds.
 
+`gke-down` first deletes the `vmaas` namespace on the GKE context (waits up to
+5 minutes), then runs terraform destroy. The kv PVC's persistent disk is created
+by GKE, not Terraform, so destroy alone would orphan it and keep billing. If the
+cluster is unreachable or already gone, the cleanup is skipped and destroy still runs.
+
 By hand, the bucket is passed as a partial backend config and the project as a
 variable:
 
