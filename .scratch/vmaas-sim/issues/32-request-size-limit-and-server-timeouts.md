@@ -4,13 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] kv PUT with a body over the limit returns 413; the key is unchanged and no WAL record is written
-- [ ] A body exactly at the limit still succeeds
-- [ ] The shared serve helper sets `ReadHeaderTimeout` and `IdleTimeout` (values documented in one comment line)
-- [ ] Test proving a connection that never finishes its headers is closed by the server
-- [ ] `go vet ./...` and `go test ./...` pass
+- [x] kv PUT with a body over the limit returns 413; the key is unchanged and no WAL record is written
+- [x] A body exactly at the limit still succeeds
+- [x] The shared serve helper sets `ReadHeaderTimeout` and `IdleTimeout` (values documented in one comment line)
+- [x] Test proving a connection that never finishes its headers is closed by the server
+- [x] `go vet ./...` and `go test ./...` pass
 
 **Concepts:** `http.MaxBytesReader`, slowloris, why `http.Server` zero-value timeouts mean "forever".
 
