@@ -6,13 +6,13 @@ Today, `Put("a/../b", v)` sends `PUT /keys/a/../b`; the router answers 301 to `/
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Server: PUT/GET/DELETE on a key with a `.`/`..`/empty segment, or the empty key, returns 400 (and never touches the store)
-- [ ] Client: same keys return an error before any request is sent
-- [ ] Client: any 3xx response is returned as an error, never followed (test with a server that redirects)
-- [ ] Regression test: `Put("a/../b")` does not report success when `b` exists
-- [ ] `go vet ./...` and `go test ./...` pass
+- [x] Server: PUT/GET/DELETE on a key with a `.`/`..`/empty segment, or the empty key, returns 400 (and never touches the store)
+- [x] Client: same keys return an error before any request is sent
+- [x] Client: any 3xx response is returned as an error, never followed (test with a server that redirects)
+- [x] Regression test: `Put("a/../b")` does not report success when `b` exists
+- [x] `go vet ./...` and `go test ./...` pass
 
 **Concepts:** HTTP redirect semantics (301/302/303 rewrite non-GET to GET), path cleaning in `http.ServeMux`, validating at the trust boundary and in the client.
 
