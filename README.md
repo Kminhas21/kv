@@ -533,3 +533,7 @@ lease, graceful shutdown, probes, Prometheus/Grafana, Terraform for GKE, and CI.
 - [docs/benchmarks.md](docs/benchmarks.md): performance numbers and how they were measured
 - [infra/README.md](infra/README.md): GKE setup, costs, Terraform concepts
 - [SPEC.v1.md](SPEC.v1.md): an earlier, deeper spec with longer Kubernetes explanations
+
+## License
+
+MIT. See [LICENSE](LICENSE).
